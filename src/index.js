@@ -6,6 +6,34 @@ const LISTING_RE = /^\/([^\/]+)-(\d{4,})\/?$/;
 const PRICE_RE = /(\d[\d\s]*\d|\d)\s*(₼|AZN)(?:\s*\/\s*(ay|gün))?/;
 const CITY_RE = /(Bakı|Abşeron|Xırdalan|Sumqayıt|Gəncə|Naxçıvan MR) \/ ([^\/]{2,30}?) \//;
 
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS listings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT,
+    deal TEXT,
+    price REAL,
+    currency TEXT,
+    period TEXT,
+    rooms INTEGER,
+    area_m2 REAL,
+    location TEXT,
+    card_text TEXT,
+    first_seen TEXT NOT NULL,
+    UNIQUE(source, external_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_first_seen ON listings(first_seen)`,
+];
+
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  for (const sql of SCHEMA) await env.DB.prepare(sql).run();
+  schemaReady = true;
+}
+
 const strip = s => s
   .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ")
   .replace(/<[^>]+>/g, " ")
@@ -17,7 +45,6 @@ async function robotsAllowed() {
   try {
     const r = await fetch(BASE + "robots.txt", { headers: { "User-Agent": UA } });
     if (!r.ok) return true;
-    // Mühafizəkar yoxlama: bütün saytı bağlayan "Disallow: /" varsa dayanır
     return !/^Disallow:\s*\/\s*$/im.test(await r.text());
   } catch {
     return true;
@@ -55,10 +82,9 @@ function parsePage(html) {
     seen.add(id);
     hits.push({ id, path: u.pathname, url: u.href, pos: m.index });
   }
-  // Hər kart: öz linkindən növbəti elanın linkinə qədər olan mətn (qiymət də orada)
   return hits.map((h, i) => {
     const seg = html.slice(h.pos, hits[i + 1]?.pos ?? h.pos + 4000);
-    const text = strip(seg).replace(/\/\S*-\d{4,}/g, " "); // link yolunun ID-si qiymətə qarışmasın
+    const text = strip(seg).replace(/\/\S*-\d{4,}/g, " ");
     return parseCard(h, text);
   });
 }
@@ -69,6 +95,7 @@ function nextUrl(html) {
 }
 
 async function scrape(env) {
+  await ensureSchema(env);
   if (!(await robotsAllowed())) return 0;
   let url = BASE, total = 0;
   for (let page = 1; page <= MAX_PAGES && url; page++) {
@@ -86,13 +113,14 @@ async function scrape(env) {
            x.rooms, x.area_m2, x.location, x.card_text, now)));
     const added = results.reduce((s, q) => s + (q.meta?.changes ?? 0), 0);
     total += added;
-    if (!added) break; // sıralama yeni→köhnədir: bu səhifədə yeni yoxdursa dayan
+    if (!added) break;
     url = nextUrl(html);
   }
   return total;
 }
 
 async function api(url, env) {
+  await ensureSchema(env);
   const hours = Math.min(Math.max(Number(url.searchParams.get("hours")) || 24, 1), 168);
   const since = new Date(Date.now() - hours * 3600e3).toISOString();
   const [items, total] = await Promise.all([
@@ -106,16 +134,20 @@ async function api(url, env) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === "/api/listings") return api(url, env);
-    if (url.pathname === "/run") {
-      if (!env.RUN_KEY || url.searchParams.get("key") !== env.RUN_KEY)
-        return new Response("forbidden", { status: 403 });
-      return Response.json({ new: await scrape(env) });
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/listings") return await api(url, env);
+      if (url.pathname === "/run") {
+        if (!env.RUN_KEY || url.searchParams.get("key") !== env.RUN_KEY)
+          return new Response("forbidden", { status: 403 });
+        return Response.json({ new: await scrape(env) });
+      }
+      return env.ASSETS.fetch(request);
+    } catch (e) {
+      return new Response("Xəta: " + e.message, { status: 500 });
     }
-    return env.ASSETS.fetch(request);
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(scrape(env));
+    ctx.waitUntil(scrape(env).catch(e => console.log("scrape xətası:", e.message)));
   },
 };
