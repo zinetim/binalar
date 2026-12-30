@@ -1,0 +1,18 @@
+name = "listings-panel"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Statik panel (public/index.html)
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Hər 3 saatda bir scraper işləyir (UTC)
+[triggers]
+crons = ["0 */3 * * *"]
+
+# npx wrangler d1 create listings-db -> aldığınız id-ni bura yazın
+[[d1_databases]]
+binding = "DB"
+database_name = "listings-db"
+database_id = "BURAYA_YAZIN"
