@@ -12,4 +12,4 @@ crons = ["0 */3 * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "listings-db"
-database_id = "f5f821bf-468e-49c8-8514-4fd79df35cd6"   # dashboard-dan kopyaladığınız ID
+database_id = "f5f821bf-468e-49c8-8514-4fd79df35cd6"
